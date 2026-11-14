@@ -34,3 +34,18 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Ucapan & RSVP tamu
+
+Ucapan dari form "RSVP & Ucapan" disimpan di server lewat `app/api/wishes` (logika penyimpanan di `lib/wishes.ts`), sehingga semua tamu bisa menulis dan saling membaca. Daftar disegarkan otomatis tiap 30 detik.
+
+Penyimpanan dipilih otomatis:
+
+| Hosting | Yang perlu diatur |
+| --- | --- |
+| Komputer sendiri / VPS / Docker | Tidak ada. Ucapan disimpan di `data/wishes.json` (sudah di `.gitignore`). Di Docker, pasang volume ke folder `data/`. Lokasi bisa diganti dengan `WISHES_FILE`. |
+| Vercel / hosting serverless | Wajib pakai Upstash Redis (gratis): buat database di Upstash, atau tambahkan lewat Vercel Marketplace, lalu isi `UPSTASH_REDIS_REST_URL` dan `UPSTASH_REDIS_REST_TOKEN` (atau `KV_REST_API_URL` dan `KV_REST_API_TOKEN`) di Environment Variables. Tanpa ini form menampilkan pesan "Penyimpanan ucapan belum disiapkan", karena disk Vercel tidak permanen. |
+
+Perlindungan spam: batas 5 kiriman per IP per 10 menit, nama maks. 60 dan ucapan maks. 500 karakter, serta kolom jebakan untuk bot. Maksimal 1000 ucapan terakhir yang disimpan.
+
+Menghapus ucapan yang tidak pantas: hapus entrinya dari `data/wishes.json`, atau dari database Redis (key `wishes:imam-widia`, berupa list).

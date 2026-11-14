@@ -36,6 +36,13 @@ yarn-error.log*
 # vercel
 .vercel
 
+# ucapan & RSVP tamu (data pribadi) — jangan di-commit
+/data/
+
+# foto asli dari fotografer (±2 GB) — situs hanya memakai hasil olahan di public/photos (cover, groom, bride, gallery)
+/public/photos/WID*.JPG
+/public/photos/final/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
