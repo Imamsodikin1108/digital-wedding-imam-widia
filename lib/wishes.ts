@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { neon } from "@neondatabase/serverless";
 
 /*
  * Penyimpanan ucapan & RSVP tamu (dipakai oleh app/api/wishes/route.ts).
  *
  * Dua mode, dipilih otomatis:
- *  1. Upstash Redis  — jika UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN terisi
- *                      (atau KV_REST_API_URL + KV_REST_API_TOKEN dari integrasi Vercel). Wajib untuk hosting serverless (Vercel).
- *  2. Berkas JSON    — data/wishes.json (atau WISHES_FILE). Cocok untuk komputer sendiri / VPS / Docker dengan volume.
+ *  1. Neon (Postgres) — jika DATABASE_URL (atau POSTGRES_URL dari integrasi Vercel) terisi. Wajib untuk hosting serverless (Vercel).
+ *                       Tabel "imam_widia_wishes" dibuat otomatis saat pertama dipakai.
+ *  2. Berkas JSON     — data/wishes.json (atau WISHES_FILE). Cocok untuk komputer sendiri / VPS / Docker dengan volume.
  */
 
 export const STATUSES = ["Hadir", "Tidak Hadir", "Masih Ragu"] as const;
@@ -23,8 +24,7 @@ export type Wish = {
 };
 
 export const LIMITS = { name: 60, message: 500 } as const;
-const MAX_STORED = 1000; // ucapan terlama dibuang bila lebih dari ini
-const REDIS_KEY = "wishes:imam-widia";
+const MAX_STORED = 1000; // mode berkas: ucapan terlama dibuang bila lebih dari ini (Neon tidak dibatasi)
 
 export class StorageNotConfiguredError extends Error {}
 
@@ -104,45 +104,58 @@ function fileStore(): Store {
   };
 }
 
-/* Upstash Redis (REST) */
-function upstashStore(url: string, token: string): Store {
-  const base = url.replace(/\/+$/, "");
-  const call = async (path: string, body: unknown) => {
-    const res = await fetch(`${base}${path}`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-    });
-    if (!res.ok) throw new Error(`Upstash ${res.status}`);
-    return res.json() as Promise<unknown>;
+/* Neon (Postgres lewat HTTP; cocok untuk serverless) */
+type WishRow = { id: string; name: string; status: string; message: string; created_at: Date | string; total: string | number };
+
+function neonStore(url: string): Store {
+  const sql = neon(url);
+
+  // Nama tabel sengaja khusus proyek ini ("imam_widia_wishes"): database Neon bisa dipakai bersama aplikasi lain
+  // yang punya tabel "wishes" dengan struktur berbeda, dan itu tidak boleh disentuh.
+  // Buat tabel bila belum ada; cukup sekali per instance server. Gagal -> boleh dicoba lagi pada permintaan berikutnya.
+  let ready: Promise<unknown> | undefined;
+  const ensureTable = () => {
+    ready ??= sql`
+      CREATE TABLE IF NOT EXISTS imam_widia_wishes (
+        id         text PRIMARY KEY,
+        name       text NOT NULL,
+        status     text NOT NULL,
+        message    text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )
+    `.then(() => sql`CREATE INDEX IF NOT EXISTS imam_widia_wishes_created_at_idx ON imam_widia_wishes (created_at DESC)`)
+      .catch((e) => {
+        ready = undefined;
+        throw e;
+      });
+    return ready;
   };
 
   return {
     async list(limit) {
-      const out = (await call("/pipeline", [
-        ["LRANGE", REDIS_KEY, 0, limit - 1],
-        ["LLEN", REDIS_KEY],
-      ])) as { result?: unknown; error?: string }[];
-      const rows = Array.isArray(out[0]?.result) ? (out[0].result as unknown[]) : [];
-      const wishes: Wish[] = [];
-      for (const row of rows) {
-        try {
-          const v: unknown = typeof row === "string" ? JSON.parse(row) : row;
-          if (isWish(v)) wishes.push(v);
-        } catch {
-          /* lewati baris rusak */
-        }
-      }
-      const total = typeof out[1]?.result === "number" ? out[1].result : wishes.length;
-      return { wishes, total };
+      await ensureTable();
+      // count(*) OVER() = jumlah seluruh baris sebelum LIMIT, jadi cukup satu permintaan.
+      const rows = (await sql`
+        SELECT id, name, status, message, created_at, count(*) OVER() AS total
+        FROM imam_widia_wishes
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${limit}
+      `) as WishRow[];
+      const wishes: Wish[] = rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        status: r.status as Status,
+        message: r.message,
+        createdAt: new Date(r.created_at).toISOString(),
+      }));
+      return { wishes, total: rows.length ? Number(rows[0].total) : 0 };
     },
     async add(wish) {
-      const out = (await call("/pipeline", [
-        ["LPUSH", REDIS_KEY, JSON.stringify(wish)],
-        ["LTRIM", REDIS_KEY, 0, MAX_STORED - 1],
-      ])) as { error?: string }[];
-      if (out.some((o) => o.error)) throw new Error("Upstash command failed");
+      await ensureTable();
+      await sql`
+        INSERT INTO imam_widia_wishes (id, name, status, message, created_at)
+        VALUES (${wish.id}, ${wish.name}, ${wish.status}, ${wish.message}, ${wish.createdAt})
+      `;
     },
   };
 }
@@ -150,12 +163,11 @@ function upstashStore(url: string, token: string): Store {
 let store: Store | undefined;
 function getStore(): Store {
   if (store) return store;
-  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
-  if (url && token) return (store = upstashStore(url, token));
+  const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+  if (url) return (store = neonStore(url));
   // Di hosting serverless, disk hanya-baca / sementara: ucapan akan hilang. Lebih baik gagal dengan pesan jelas.
   if (process.env.VERCEL) {
-    throw new StorageNotConfiguredError("Set UPSTASH_REDIS_REST_URL dan UPSTASH_REDIS_REST_TOKEN di environment hosting.");
+    throw new StorageNotConfiguredError("Set DATABASE_URL (connection string Neon) di Environment Variables Vercel.");
   }
   return (store = fileStore());
 }

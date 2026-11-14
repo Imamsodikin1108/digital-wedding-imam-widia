@@ -44,8 +44,12 @@ Penyimpanan dipilih otomatis:
 | Hosting | Yang perlu diatur |
 | --- | --- |
 | Komputer sendiri / VPS / Docker | Tidak ada. Ucapan disimpan di `data/wishes.json` (sudah di `.gitignore`). Di Docker, pasang volume ke folder `data/`. Lokasi bisa diganti dengan `WISHES_FILE`. |
-| Vercel / hosting serverless | Wajib pakai Upstash Redis (gratis): buat database di Upstash, atau tambahkan lewat Vercel Marketplace, lalu isi `UPSTASH_REDIS_REST_URL` dan `UPSTASH_REDIS_REST_TOKEN` (atau `KV_REST_API_URL` dan `KV_REST_API_TOKEN`) di Environment Variables. Tanpa ini form menampilkan pesan "Penyimpanan ucapan belum disiapkan", karena disk Vercel tidak permanen. |
+| Vercel / hosting serverless | Wajib pakai database **Neon (Postgres)**. Isi Environment Variable `DATABASE_URL` dengan connection string Neon (pilih yang "pooled", dari dashboard Neon: Connect). Bisa juga lewat integrasi Neon di Vercel, yang mengisi `POSTGRES_URL` otomatis (keduanya didukung). Tanpa ini form menampilkan pesan "Penyimpanan ucapan belum disiapkan", karena disk Vercel tidak permanen. |
 
-Perlindungan spam: batas 5 kiriman per IP per 10 menit, nama maks. 60 dan ucapan maks. 500 karakter, serta kolom jebakan untuk bot. Maksimal 1000 ucapan terakhir yang disimpan.
+Tabel `imam_widia_wishes` dibuat otomatis saat pertama dipakai (kolom: `id`, `name`, `status`, `message`, `created_at`). Namanya sengaja khusus agar aman bila database Neon yang sama dipakai aplikasi lain.
 
-Menghapus ucapan yang tidak pantas: hapus entrinya dari `data/wishes.json`, atau dari database Redis (key `wishes:imam-widia`, berupa list).
+Catatan: jika `DATABASE_URL` ada di `.env.local`, `npm run dev` juga menulis ke database itu (data asli). Untuk uji coba lokal tanpa mengotori data, jangan isi `DATABASE_URL` di komputer (otomatis memakai `data/wishes.json`), atau pakai branch Neon terpisah.
+
+Perlindungan spam: batas 5 kiriman per IP per 10 menit, nama maks. 60 dan ucapan maks. 500 karakter, serta kolom jebakan untuk bot. Mode berkas menyimpan maksimal 1000 ucapan terakhir; Neon tidak dibatasi.
+
+Melihat atau menghapus ucapan: di dashboard Neon buka **SQL Editor** atau **Tables**, lalu pilih tabel `imam_widia_wishes`. Contoh menghapus satu ucapan: `DELETE FROM imam_widia_wishes WHERE id = '...';`. Di mode berkas, hapus entrinya dari `data/wishes.json`.
