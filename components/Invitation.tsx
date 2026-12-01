@@ -122,7 +122,7 @@ export default function Invitation() {
           ))}
         </div>
       )}
-      <audio ref={audio} src="/music/smaragita.mp3" loop preload="auto" />
+      <audio ref={audio} src="/music/smragita2.mp3" loop preload="auto" />
       <audio ref={sfx} src="/music/madara.mp3" preload="auto" />
       <AnimatePresence>{!open && <Cover guest={guest} onOpen={openInvitation} />}</AnimatePresence>
       <AnimatePresence>{intro && <Intro guest={guest} onDone={() => setIntro(false)} />}</AnimatePresence>
