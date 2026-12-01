@@ -208,9 +208,23 @@ body {
   background-image: radial-gradient(60% 50% at 0% 0%, color-mix(in srgb, var(--color-sogan) 20%, transparent), transparent);
 }
 
+/* Pita foto bergulir tanpa henti (galeri): isi digandakan, jadi -50% = satu putaran penuh */
+@keyframes marquee {
+  to { transform: translateX(-50%); }
+}
+.marquee-track {
+  animation: marquee var(--marquee-duration, 60s) linear infinite;
+  will-change: transform;
+}
+.marquee-track.reverse { animation-direction: reverse; }
+.marquee:hover .marquee-track { animation-play-state: paused; }
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .shimmer { animation: none; }
+  /* Tanpa gerak otomatis: pita bisa digeser manual agar semua foto tetap terlihat */
+  .marquee { overflow-x: auto; }
+  .marquee-track { animation: none; }
 }
 
 /* Kelopak/serpihan emas melayang */

@@ -53,3 +53,13 @@ Catatan: jika `DATABASE_URL` ada di `.env.local`, `npm run dev` juga menulis ke 
 Perlindungan spam: batas 5 kiriman per IP per 10 menit, nama maks. 60 dan ucapan maks. 500 karakter, serta kolom jebakan untuk bot. Mode berkas menyimpan maksimal 1000 ucapan terakhir; Neon tidak dibatasi.
 
 Melihat atau menghapus ucapan: di dashboard Neon buka **SQL Editor** atau **Tables**, lalu pilih tabel `imam_widia_wishes`. Contoh menghapus satu ucapan: `DELETE FROM imam_widia_wishes WHERE id = '...';`. Di mode berkas, hapus entrinya dari `data/wishes.json`.
+
+## Kirim undangan via WhatsApp (`/kirim`)
+
+Halaman `/kirim` (tidak ditautkan dari undangan dan diberi `noindex`) membantu mengirim undangan personal ke banyak tamu:
+
+1. Isi daftar tamu dengan salah satu cara (atau gabungkan): (a) ketik nama dan nomor lalu klik **Tambah**; (b) klik **Unduh template Excel** (`public/template-daftar-tamu.xlsx`), isi sheet "Tamu", lalu **Pilih file Excel / CSV** (file `.xlsx` dan CSV dibaca langsung; `.xls` lama tidak didukung); (c) salin kolom Nama dan Nomor HP dari Excel / Google Sheets lalu tempel di kotak daftar tamu. Nomor boleh `0812…`, `+62 812…`, atau `62812…`; baris yang nomornya tidak valid atau dobel ditandai dan bisa dihapus. Bila baris pertama berisi judul kolom (Nama, Nomor/HP/WA), kolom lain seperti Catatan diabaikan.
+2. Atur pesan (`{nama}` dan `{link}` diganti per tamu). Tautannya berbentuk `https://alamat-situs/?to=Nama Tamu`, sehingga cover undangan menyapa "Kepada Yth. Nama Tamu".
+3. Klik **Kirim berikutnya** (atau **Kirim WhatsApp** per tamu): chat WhatsApp tamu terbuka dengan pesan sudah terisi, tinggal tekan Kirim.
+
+WhatsApp tidak mengizinkan situs mengirim pesan massal otomatis (itu hanya bisa lewat WhatsApp Business API yang berbayar), jadi pengiriman dilakukan satu per satu. Daftar tamu dan status "terkirim" hanya disimpan di browser pengelola (localStorage), tidak dikirim ke server. Buka halaman ini dari alamat situs yang sudah live agar tautan di pesan benar; logika ada di `lib/kirim.ts`.

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, MotionConfig, motion, useScroll, useSpring, useTransform } from "framer-motion";
@@ -9,15 +9,27 @@ import { Brooch, Divider, Glow } from "./Ornaments";
 import { Reveal, Section, Words, stagger } from "./Section";
 
 const eventDate = new Date(wedding.date);
-// Awal lagu (sekitar 6 detik pertama) pelan dan sepi; mulai dari bagian yang sudah ramai agar musik langsung terasa.
-const MUSIC_START = 6.5;
-const dateLabel = new Intl.DateTimeFormat("id-ID", {
+const dateFormat = new Intl.DateTimeFormat("id-ID", {
   weekday: "long",
   day: "numeric",
   month: "long",
   year: "numeric",
   timeZone: "Asia/Jakarta",
-}).format(eventDate);
+});
+const dateLabel = dateFormat.format(eventDate);
+// Acara tanpa tanggal sendiri mengikuti tanggal pernikahan; tanggal "YYYY-MM-DD" dibaca pukul 12.00 WIB agar tidak bergeser hari.
+const eventDateLabel = (date?: string) => (date ? dateFormat.format(new Date(`${date}T12:00:00+07:00`)) : dateLabel);
+
+/** Menaikkan volume pelan-pelan (di iOS volume tak bisa diatur lewat skrip, jadi lagu langsung berbunyi penuh). */
+function fadeInVolume(a: HTMLAudioElement, to: number, ms: number) {
+  a.volume = 0;
+  const t0 = Date.now();
+  const id = window.setInterval(() => {
+    const k = Math.min(1, (Date.now() - t0) / ms);
+    a.volume = to * k;
+    if (k >= 1) window.clearInterval(id);
+  }, 50);
+}
 
 export default function Invitation() {
   const params = useSearchParams();
@@ -26,7 +38,9 @@ export default function Invitation() {
   const [intro, setIntro] = useState(false);
   const [playing, setPlaying] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
+  const sfx = useRef<HTMLAudioElement>(null);
   const userPaused = useRef(false);
+  const musicTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     document.body.style.overflow = open && !intro ? "" : "hidden";
@@ -35,17 +49,43 @@ export default function Invitation() {
     };
   }, [open, intro]);
 
+  useEffect(() => () => window.clearTimeout(musicTimer.current), []);
+
   const openInvitation = () => {
     setOpen(true);
     setIntro(true);
     window.scrollTo({ top: 0 });
-    // Dipanggil dari klik pengguna, jadi autoplay diizinkan browser.
+    // Dipanggil dari klik pengguna, jadi suara diizinkan browser. Suara Sharingan (madara.mp3) lebih dulu; lagu baru berbunyi setelah suara itu selesai.
     const a = audio.current;
+    const fx = sfx.current;
     if (!a) return;
     a.volume = 0.8;
-    a.muted = false;
-    if (a.currentTime < MUSIC_START) a.currentTime = MUSIC_START;
-    a.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+    if (!fx) {
+      a.muted = false;
+      a.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+      return;
+    }
+    // Lagu "dihidupkan" senyap dari klik ini (dibolehkan semua browser, termasuk iOS), lalu dibunyikan dari awal begitu suara Sharingan selesai.
+    a.muted = true;
+    a.currentTime = 0;
+    a.play().catch(() => {});
+    let started = false;
+    const startMusic = () => {
+      if (started) return;
+      started = true;
+      window.clearTimeout(musicTimer.current);
+      fx.removeEventListener("ended", startMusic);
+      a.currentTime = 0;
+      a.muted = false;
+      fadeInVolume(a, 0.8, 1500);
+      (a.paused ? a.play() : Promise.resolve()).then(() => setPlaying(true)).catch(() => setPlaying(false));
+    };
+    fx.addEventListener("ended", startMusic);
+    fx.currentTime = 0;
+    fx.volume = 1;
+    // Bila suara gagal diputar (mis. berkas tak ada) lagu langsung mulai; batas waktu menjaga lagu tetap mulai jika "ended" tak pernah datang.
+    fx.play().catch(startMusic);
+    musicTimer.current = window.setTimeout(startMusic, 6000);
   };
 
   // Jika browser memblokir autoplay, mulai musik pada interaksi pertama berikutnya.
@@ -82,7 +122,8 @@ export default function Invitation() {
           ))}
         </div>
       )}
-      <audio ref={audio} src="/music/kebo-giro.mp3" loop preload="auto" />
+      <audio ref={audio} src="/music/smaragita.mp3" loop preload="auto" />
+      <audio ref={sfx} src="/music/madara.mp3" preload="auto" />
       <AnimatePresence>{!open && <Cover guest={guest} onOpen={openInvitation} />}</AnimatePresence>
       <AnimatePresence>{intro && <Intro guest={guest} onDone={() => setIntro(false)} />}</AnimatePresence>
       {open && !intro && (
@@ -229,8 +270,6 @@ function Intro({ guest, onDone }: { guest: string; onDone: () => void }) {
     return () => clearTimeout(t);
   }, [photo]);
 
-  const total = INTRO_STEPS.reduce((a, s) => a + s.ms, 0) / 1000;
-
   return (
     <motion.div
       className="force-dark fixed inset-0 z-[60] overflow-hidden bg-black text-center text-snow"
@@ -276,20 +315,150 @@ function Intro({ guest, onDone }: { guest: string; onDone: () => void }) {
         </AnimatePresence>
       </div>
 
-      {/* Progres & lewati */}
-      <div className="absolute inset-x-0 bottom-[4.5dvh] z-10 flex flex-col items-center gap-3">
-        <div className="h-px w-40 overflow-hidden bg-white/20">
-          <motion.div
-            className="h-full origin-left bg-accent"
-            initial={{ scaleX: 0 }}
-            animate={{ scaleX: 1 }}
-            transition={{ duration: total, ease: "linear" }}
-          />
-        </div>
-        <button onClick={onDone} className="pl-[0.3em] font-label text-[11px] uppercase tracking-[0.3em] text-snow/60 hover:text-snow">
-          Lewati
-        </button>
+      {/* Loading: Sharingan berputar */}
+      <div className="absolute inset-x-0 bottom-[3dvh] z-10 flex justify-center">
+        <IntroLoader />
       </div>
+    </motion.div>
+  );
+}
+
+/* ---------- Loading: Mangekyō Sharingan Madara ---------- */
+// Digambar dari bentuk dasar SVG: koordinat -100…100, iris berjari-jari 70, sudut 0° = ke kanan dan bertambah searah jarum jam.
+const polar = (r: number, deg: number): [number, number] => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];
+const pt = ([x, y]: [number, number]) => `${Math.round(x * 100) / 100} ${Math.round(y * 100) / 100}`;
+
+/** Cincin luar: tujuh duri melengkung seperti bilah gergaji, ujungnya mengarah searah jarum jam. */
+const SPIKE_RING = (() => {
+  const n = 7;
+  let d = "";
+  for (let i = 0; i < n; i++) {
+    const a0 = (360 / n) * i - 90;
+    const a1 = a0 + 360 / n;
+    d += `${i ? "L" : "M"}${pt(polar(74, a0))}Q${pt(polar(87, a0 + 14))} ${pt(polar(99, a0 + 46))}Q${pt(polar(80, a0 + 43))} ${pt(polar(74, a1))}`;
+  }
+  return `${d}Z`;
+})();
+
+/** Tiga lengan hitam lebar (ke bawah, kiri-atas, kanan-atas) yang melebar ke tepi iris. */
+const ARMS = [90, 210, 330].map((deg) => {
+  const [ux, uy] = polar(1, deg);
+  const at = (r: number, w: number) => pt([ux * r - uy * w, uy * r + ux * w]);
+  return `M${at(30, -11)}L${at(76, -19)}L${at(76, 19)}L${at(30, 11)}Z`;
+});
+
+/** Lensa untuk triquetra (tiga lensa saling bertumpuk); sumbu lokal di +x, panjang 80, lebar 48. */
+const LENS = (() => {
+  const a = 40;
+  const w = 24;
+  const rho = Math.round(((a * a + w * w) / (2 * w)) * 100) / 100;
+  return `M${-a} 0A${rho} ${rho} 0 0 1 ${a} 0A${rho} ${rho} 0 0 1 ${-a} 0Z`;
+})();
+const TRIQUETRA_ANGLES = [-90, 30, 150];
+
+/** Tomoe (bentuk koma): kepala di titik asal, ekor melengkung ke kanan-atas. */
+const TOMOE = "M0 -4.2C5 -4.2 9 -7.5 11.5 -12C9.5 -3 7 4.2 0 4.2C-2.3 4.2 -4.2 2.3 -4.2 0C-4.2 -2.3 -2.3 -4.2 0 -4.2Z";
+
+/**
+ * Loading: Mangekyō Sharingan Madara. Cincin duri di border luar berputar searah jarum jam,
+ * iris berputar pelan berlawanan arah, dan cahaya merah berdenyut di belakangnya.
+ */
+function IntroLoader() {
+  const id = useId();
+  return (
+    // Kecil dan sebaris (mata + tulisan) di tepi bawah, supaya foto yang beranimasi di belakangnya tetap terlihat.
+    <motion.div
+      className="flex items-center gap-3"
+      role="progressbar"
+      aria-label="Memuat undangan"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.6, duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
+    >
+      <div className="relative h-[52px] w-[52px] shrink-0">
+        <motion.div
+          className="absolute -inset-2 rounded-full bg-[radial-gradient(circle,rgba(230,25,35,0.5),transparent_68%)]"
+          animate={{ opacity: [0.4, 0.9, 0.4], scale: [0.92, 1.08, 0.92] }}
+          transition={{ duration: 1.6, ease: "easeInOut", repeat: Infinity }}
+        />
+
+        {/* Border luar: duri berputar searah jarum jam */}
+        <motion.div className="absolute inset-0" animate={{ rotate: 360 }} transition={{ duration: 5, ease: "linear", repeat: Infinity }}>
+          <svg viewBox="-100 -100 200 200" className="h-full w-full" aria-hidden>
+            <defs>
+              <linearGradient id={`${id}-spike`} x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stopColor="#b01616" />
+                <stop offset="1" stopColor="#5a0707" />
+              </linearGradient>
+            </defs>
+            <path d={SPIKE_RING} fill={`url(#${id}-spike)`} stroke="#a79a9a" strokeWidth=".9" strokeLinejoin="round" />
+            <circle r="75" fill="#5a0808" stroke="#0a0000" strokeWidth="1.6" />
+          </svg>
+        </motion.div>
+
+        {/* Iris: berputar pelan berlawanan arah dengan border */}
+        <motion.div className="absolute inset-0" animate={{ rotate: -360 }} transition={{ duration: 14, ease: "linear", repeat: Infinity }}>
+          <svg viewBox="-100 -100 200 200" className="h-full w-full" aria-hidden>
+            <defs>
+              <radialGradient id={`${id}-iris`} cx="0" cy="0" r="70" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stopColor="#ff2a22" />
+                <stop offset=".45" stopColor="#d4141a" />
+                <stop offset=".85" stopColor="#9a0710" />
+                <stop offset="1" stopColor="#6e0409" />
+              </radialGradient>
+              <clipPath id={`${id}-clip`}>
+                <circle r="70" />
+              </clipPath>
+            </defs>
+            <circle r="70" fill={`url(#${id}-iris)`} stroke="#0a0000" strokeWidth="1.6" />
+            <circle r="52" fill="none" stroke="#ff4a3a" strokeOpacity=".28" strokeWidth=".7" />
+            <circle r="61" fill="none" stroke="#ff4a3a" strokeOpacity=".22" strokeWidth=".6" />
+            <g clipPath={`url(#${id}-clip)`} fill="#080000">
+              {ARMS.map((d) => (
+                <path key={d} d={d} />
+              ))}
+            </g>
+            {/* Triquetra: garis merah tebal di bawah garis hitam agar tampak saling menumpuk */}
+            {[
+              { stroke: "#d4141a", width: 5.2 },
+              { stroke: "#080000", width: 2.6 },
+            ].map((s) => (
+              <g key={s.stroke} fill="none" stroke={s.stroke} strokeWidth={s.width} strokeLinejoin="round">
+                {TRIQUETRA_ANGLES.map((a) => (
+                  <path key={a} d={LENS} transform={`rotate(${a}) translate(20 0)`} />
+                ))}
+              </g>
+            ))}
+            {TRIQUETRA_ANGLES.map((a) => {
+              const [x, y] = polar(37, a);
+              return <circle key={a} cx={x} cy={y} r="5.6" fill="#d01018" stroke="#080000" strokeWidth="2.4" />;
+            })}
+            {[0, 60, 120, 180, 240, 300].map((a) => {
+              const [x, y] = polar(57, a);
+              return <path key={a} d={TOMOE} fill="#080000" transform={`translate(${x} ${y}) rotate(${a + 90}) scale(.95)`} />;
+            })}
+            {[0, 120, 240].map((a) => (
+              <path key={a} d={TOMOE} fill="#080000" transform={`rotate(${a}) translate(8.2 0) scale(.82)`} />
+            ))}
+            <circle r="4.2" fill="#ff3a30" />
+          </svg>
+        </motion.div>
+      </div>
+      <p className="font-label text-[10px] uppercase tracking-[0.25em] text-snow [text-shadow:0_1px_8px_rgba(0,0,0,0.95),0_0_3px_rgba(0,0,0,0.9)]">
+        Mohon tunggu sebentar
+        <span aria-hidden>
+          {[0, 1, 2].map((i) => (
+            <motion.span
+              key={i}
+              className="inline-block"
+              animate={{ opacity: [0.2, 1, 0.2] }}
+              transition={{ duration: 1.4, repeat: Infinity, delay: i * 0.25 }}
+            >
+              .
+            </motion.span>
+          ))}
+        </span>
+      </p>
     </motion.div>
   );
 }
@@ -672,7 +841,7 @@ function Events() {
         whileInView="show"
         viewport={{ once: true, margin: "-80px" }}
       >
-        {wedding.events.map((e, i) => (
+        {wedding.events.map((e, i, all) => (
           <motion.div
             key={e.title}
             variants={{
@@ -680,18 +849,26 @@ function Events() {
               show: { opacity: 1, x: 0, rotateY: 0, transformPerspective: 1000, transition: { duration: 1.1, ease: [0.22, 1, 0.36, 1] } },
             }}
             whileHover={{ y: -8 }}
-            className="glass card-glow-tr relative overflow-hidden rounded-3xl p-8"
+            // Jumlah acara ganjil: kartu terakhir berada di tengah, selebar satu kolom.
+            className={`glass card-glow-tr relative overflow-hidden rounded-3xl p-8 ${
+              all.length % 2 === 1 && i === all.length - 1 ? "md:col-span-2 md:w-[calc(50%-1rem)] md:justify-self-center" : ""
+            }`}
           >
             <div className="pointer-events-none absolute inset-2 rounded-2xl border border-accent/20" />
             <h3 className="font-script text-4xl text-accent-2">{e.title}</h3>
-            <p className="mt-4 font-serif">{dateLabel}</p>
-            <p className="text-accent">{e.time}</p>
+            <p className="mt-4 font-serif">{eventDateLabel(e.date)}</p>
+            {e.time && <p className="text-accent">{e.time}</p>}
             <p className="mt-4 font-serif text-lg">{e.place}</p>
             <p className="text-snow/70">{e.address}</p>
             <div className="mt-5 overflow-hidden rounded-2xl border border-accent/30 shadow-[0_10px_30px_-15px_rgba(0,0,0,0.6)]">
               <iframe
                 title={`Peta lokasi ${e.title}`}
-                src={`https://maps.google.com/maps?q=${e.lat},${e.lng}&z=16&output=embed`}
+                // Dengan koordinat peta ditandai tepat (zoom 16); tanpa koordinat, lokasi dicari dari teks (zoom lebih jauh).
+                src={
+                  e.lat != null && e.lng != null
+                    ? `https://maps.google.com/maps?q=${e.lat},${e.lng}&z=16&output=embed`
+                    : `https://maps.google.com/maps?q=${encodeURIComponent(e.query ?? e.address)}&z=13&output=embed`
+                }
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
                 className="h-56 w-full border-0"
@@ -727,9 +904,66 @@ const GALLERY_FILES = [
   "wid07347",
   "wid07424",
   "wid07433",
+  "wid07415",
+  "wid07400",
+  "wid07394",
+  "wid07391",
+  "wid07387",
+  "wid07382",
+  "wid07373",
+  "wid07369",
+  "wid07367",
+  "wid07364",
+  "wid07362",
+  "wid07350",
+  "wid07346",
+  "wid07318",
+  "wid07308",
+  "wid07286",
+  "wid07266",
+  "wid07263",
+  "wid07260",
 ];
 const photos = GALLERY_FILES.map((name) => ({ src: `/photos/gallery/${name}.jpg` }));
 const PREVIEW = 12;
+
+/**
+ * Pita foto bergulir tanpa henti. Foto dibagi dua baris (genap/ganjil) yang bergerak berlawanan arah,
+ * sehingga semua foto tampil satu kali per putaran. Tiap baris digandakan agar putarannya mulus (lihat .marquee-track di globals.css).
+ */
+function PhotoReel({ onOpen }: { onOpen: (index: number) => void }) {
+  const rows = [0, 1].map((parity) => photos.map((p, index) => ({ ...p, index })).filter((p) => p.index % 2 === parity));
+  return (
+    <div className="-mx-4 flex flex-col gap-3 md:-mx-6">
+      {rows.map((row, r) => (
+        <div key={r} className="marquee overflow-hidden [mask-image:linear-gradient(to_right,transparent,#000_8%,#000_92%,transparent)]">
+          <div
+            className={`marquee-track flex w-max ${r ? "reverse" : ""}`}
+            // ±5 detik per foto: pelan dan nyaman dilihat.
+            style={{ "--marquee-duration": `${row.length * 5}s` } as CSSProperties}
+          >
+            {[0, 1].map((copy) =>
+              row.map((p) => (
+                <button
+                  key={`${copy}-${p.src}`}
+                  type="button"
+                  onClick={() => onOpen(p.index)}
+                  // Salinan kedua hanya untuk menyambung putaran; disembunyikan dari pembaca layar dan urutan Tab.
+                  aria-hidden={copy === 1}
+                  tabIndex={copy === 1 ? -1 : 0}
+                  aria-label={`Buka foto ${p.index + 1}`}
+                  className="relative mr-3 aspect-[2/3] w-36 shrink-0 overflow-hidden rounded-xl bg-ink-2 ring-1 ring-accent/30 transition-shadow hover:ring-2 hover:ring-accent md:w-44"
+                >
+                  <Image src={p.src} alt="" fill loading="eager" sizes="(min-width: 768px) 176px, 144px" className="object-cover" />
+                </button>
+              )),
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function Gallery() {
   // Foto galeri ada di /public/photos/gallery; daftarnya diatur di GALLERY_FILES.
@@ -756,172 +990,179 @@ function Gallery() {
   }, [active]);
 
   return (
-    <Section eyebrow="Momen Kami" title="Galeri">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        {(showAll ? photos : photos.slice(0, PREVIEW)).map((p, i) => (
-          // Tiap foto beranimasi sendiri; foto yang baru muncul lewat "Lihat Semua" tidak ikut variant induk.
+    <>
+      <Section eyebrow="Momen Kami" title="Galeri">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+          {(showAll ? photos : photos.slice(0, PREVIEW)).map((p, i) => (
+            // Tiap foto beranimasi sendiri; foto yang baru muncul lewat "Lihat Semua" tidak ikut variant induk.
+            <motion.button
+              key={p.src}
+              type="button"
+              onClick={() => setActive(i)}
+              initial={{ opacity: 0, y: 30, scale: 0.94 }}
+              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              viewport={{ once: true, margin: "-40px" }}
+              transition={{ duration: 0.6, delay: (i % 3) * 0.1 }}
+              whileTap={{ scale: 0.97 }}
+              aria-label={`Buka foto ${i + 1}`}
+              className={`group relative aspect-[2/3] overflow-hidden rounded-2xl bg-ink-2 ring-1 ring-accent/25`}
+            >
+              <Image
+                src={p.src}
+                alt={`Foto galeri ${i + 1}`}
+                fill
+                sizes="(min-width: 768px) 33vw, 50vw"
+                className="object-cover transition-transform duration-700 group-hover:scale-110"
+              />
+              <span className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
+              <span className="absolute bottom-2 right-3 font-label text-xs text-white/90 opacity-0 transition-opacity group-hover:opacity-100">
+                {String(i + 1).padStart(2, "0")}/{String(photos.length).padStart(2, "0")}
+              </span>
+            </motion.button>
+          ))}
+        </div>
+
+        {photos.length > PREVIEW && (
           <motion.button
-            key={p.src}
             type="button"
-            onClick={() => setActive(i)}
-            initial={{ opacity: 0, y: 30, scale: 0.94 }}
-            whileInView={{ opacity: 1, y: 0, scale: 1 }}
-            viewport={{ once: true, margin: "-40px" }}
-            transition={{ duration: 0.6, delay: (i % 3) * 0.1 }}
-            whileTap={{ scale: 0.97 }}
-            aria-label={`Buka foto ${i + 1}`}
-            className={`group relative aspect-[2/3] overflow-hidden rounded-2xl bg-ink-2 ring-1 ring-accent/25`}
+            whileTap={{ scale: 0.95 }}
+            onClick={() => setShowAll((v) => !v)}
+            className="mt-8 rounded-full border border-accent px-7 py-2.5 font-label text-xs uppercase tracking-[0.25em] text-accent transition-colors hover:bg-accent hover:text-ink"
           >
-            <Image
-              src={p.src}
-              alt={`Foto galeri ${i + 1}`}
-              fill
-              sizes="(min-width: 768px) 33vw, 50vw"
-              className="object-cover transition-transform duration-700 group-hover:scale-110"
-            />
-            <span className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
-            <span className="absolute bottom-2 right-3 font-label text-xs text-white/90 opacity-0 transition-opacity group-hover:opacity-100">
-              {String(i + 1).padStart(2, "0")}/{String(photos.length).padStart(2, "0")}
-            </span>
+            {showAll ? "Tampilkan Lebih Sedikit" : `Lihat Semua Foto (${photos.length})`}
           </motion.button>
-        ))}
-      </div>
+        )}
 
-      {photos.length > PREVIEW && (
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.95 }}
-          onClick={() => setShowAll((v) => !v)}
-          className="mt-8 rounded-full border border-accent px-7 py-2.5 font-label text-xs uppercase tracking-[0.25em] text-accent transition-colors hover:bg-accent hover:text-ink"
-        >
-          {showAll ? "Tampilkan Lebih Sedikit" : `Lihat Semua Foto (${photos.length})`}
-        </motion.button>
-      )}
-
-      <AnimatePresence>
-        {active !== null && (
-          <motion.div
-            className="force-dark fixed inset-0 z-[90] overflow-hidden bg-[#0b0805] text-snow"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.4 }}
-            onClick={close}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Galeri foto"
-          >
-            {/* Latar: foto yang sedang dibuka, diperbesar dan dikaburkan */}
-            <AnimatePresence initial={false}>
-              <motion.div
-                key={active}
-                className="pointer-events-none absolute inset-0"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.8 }}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={photos[active].src} alt="" className="h-full w-full scale-125 object-cover opacity-45 blur-2xl" />
-              </motion.div>
-            </AnimatePresence>
-            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(11,8,5,0.85)_100%)]" />
-
-            {/* Tutup */}
-            <div className="absolute inset-x-0 top-0 z-10 flex justify-end px-5 pt-4" onClick={(e) => e.stopPropagation()}>
-              <button
-                aria-label="Tutup"
-                onClick={close}
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-accent-2 backdrop-blur transition hover:bg-accent hover:text-ink"
-              >
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-                  <path d="M1 1l12 12M13 1L1 13" />
-                </svg>
-              </button>
-            </div>
-
-            {/* Foto utuh (tanpa dipotong), mengikuti rasio aslinya */}
-            <div className="absolute inset-x-5 bottom-28 top-16 flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
-              <AnimatePresence initial={false} custom={dir} mode="popLayout">
+        <AnimatePresence>
+          {active !== null && (
+            <motion.div
+              className="force-dark fixed inset-0 z-[90] overflow-hidden bg-[#0b0805] text-snow"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.4 }}
+              onClick={close}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Galeri foto"
+            >
+              {/* Latar: foto yang sedang dibuka, diperbesar dan dikaburkan */}
+              <AnimatePresence initial={false}>
                 <motion.div
                   key={active}
-                  custom={dir}
-                  variants={{
-                    enter: (d: number) => ({ x: d * 80, opacity: 0, scale: 0.92, rotate: d * 2 }),
-                    center: { x: 0, opacity: 1, scale: 1, rotate: 0 },
-                    exit: (d: number) => ({ x: d * -80, opacity: 0, scale: 0.92, rotate: d * -2 }),
-                  }}
-                  initial="enter"
-                  animate="center"
-                  exit="exit"
-                  transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-                  drag="x"
-                  dragConstraints={{ left: 0, right: 0 }}
-                  dragElastic={0.4}
-                  onDragEnd={(_, info) => {
-                    if (info.offset.x < -60) go(1);
-                    else if (info.offset.x > 60) go(-1);
-                  }}
-                  className="relative flex max-h-full max-w-full cursor-grab active:cursor-grabbing"
+                  className="pointer-events-none absolute inset-0"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.8 }}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={photos[active].src}
-                    alt={`Foto galeri ${active + 1}`}
-                    draggable={false}
-                    className="relative max-h-[calc(100dvh-12.5rem)] max-w-full select-none rounded-2xl object-contain shadow-[0_25px_70px_-15px_rgba(0,0,0,0.9)] outline outline-1 outline-offset-[7px] outline-accent/70"
-                  />
+                  <img src={photos[active].src} alt="" className="h-full w-full scale-125 object-cover opacity-45 blur-2xl" />
                 </motion.div>
               </AnimatePresence>
-            </div>
+              <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(11,8,5,0.85)_100%)]" />
 
-            {/* Kontrol melayang di bawah */}
-            <div className="absolute inset-x-0 bottom-6 z-10 flex justify-center px-4" onClick={(e) => e.stopPropagation()}>
-              <div className="flex items-center gap-1 rounded-full border border-white/10 bg-black/35 p-1.5 backdrop-blur-xl">
+              {/* Tutup */}
+              <div className="absolute inset-x-0 top-0 z-10 flex justify-end px-5 pt-4" onClick={(e) => e.stopPropagation()}>
                 <button
-                  aria-label="Foto sebelumnya"
-                  onClick={() => go(-1)}
-                  className="flex h-10 w-10 items-center justify-center rounded-full text-accent-2 transition hover:bg-accent hover:text-ink"
+                  aria-label="Tutup"
+                  onClick={close}
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-accent-2 backdrop-blur transition hover:bg-accent hover:text-ink"
                 >
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M10 3L5 8l5 5" />
-                  </svg>
-                </button>
-                <div className="w-36 px-2 text-center sm:w-44">
-                  <p className="font-label text-xs tracking-[0.25em] text-snow">
-                    {String(active + 1).padStart(2, "0")} <span className="text-snow/40">/ {String(photos.length).padStart(2, "0")}</span>
-                  </p>
-                  <div className="relative mt-1.5 h-[2px] overflow-hidden rounded-full bg-white/15">
-                    <motion.span
-                      className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-accent to-accent-2"
-                      animate={{ width: `${((active + 1) / photos.length) * 100}%` }}
-                      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-                    />
-                  </div>
-                </div>
-                <button
-                  aria-label="Foto berikutnya"
-                  onClick={() => go(1)}
-                  className="flex h-10 w-10 items-center justify-center rounded-full text-accent-2 transition hover:bg-accent hover:text-ink"
-                >
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M6 3l5 5-5 5" />
+                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                    <path d="M1 1l12 12M13 1L1 13" />
                   </svg>
                 </button>
               </div>
-            </div>
 
-            {/* Muat foto tetangga agar perpindahan mulus */}
-            <div className="pointer-events-none absolute h-0 w-0 overflow-hidden opacity-0" aria-hidden>
-              {[1, -1].map((o) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={o} src={photos[(active + o + photos.length) % photos.length].src} alt="" />
-              ))}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </Section>
+              {/* Foto utuh (tanpa dipotong), mengikuti rasio aslinya */}
+              <div className="absolute inset-x-5 bottom-28 top-16 flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+                <AnimatePresence initial={false} custom={dir} mode="popLayout">
+                  <motion.div
+                    key={active}
+                    custom={dir}
+                    variants={{
+                      enter: (d: number) => ({ x: d * 80, opacity: 0, scale: 0.92, rotate: d * 2 }),
+                      center: { x: 0, opacity: 1, scale: 1, rotate: 0 },
+                      exit: (d: number) => ({ x: d * -80, opacity: 0, scale: 0.92, rotate: d * -2 }),
+                    }}
+                    initial="enter"
+                    animate="center"
+                    exit="exit"
+                    transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                    drag="x"
+                    dragConstraints={{ left: 0, right: 0 }}
+                    dragElastic={0.4}
+                    onDragEnd={(_, info) => {
+                      if (info.offset.x < -60) go(1);
+                      else if (info.offset.x > 60) go(-1);
+                    }}
+                    className="relative flex max-h-full max-w-full cursor-grab active:cursor-grabbing"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={photos[active].src}
+                      alt={`Foto galeri ${active + 1}`}
+                      draggable={false}
+                      className="relative max-h-[calc(100dvh-12.5rem)] max-w-full select-none rounded-2xl object-contain shadow-[0_25px_70px_-15px_rgba(0,0,0,0.9)] outline outline-1 outline-offset-[7px] outline-accent/70"
+                    />
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+
+              {/* Kontrol melayang di bawah */}
+              <div className="absolute inset-x-0 bottom-6 z-10 flex justify-center px-4" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center gap-1 rounded-full border border-white/10 bg-black/35 p-1.5 backdrop-blur-xl">
+                  <button
+                    aria-label="Foto sebelumnya"
+                    onClick={() => go(-1)}
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-accent-2 transition hover:bg-accent hover:text-ink"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M10 3L5 8l5 5" />
+                    </svg>
+                  </button>
+                  <div className="w-36 px-2 text-center sm:w-44">
+                    <p className="font-label text-xs tracking-[0.25em] text-snow">
+                      {String(active + 1).padStart(2, "0")} <span className="text-snow/40">/ {String(photos.length).padStart(2, "0")}</span>
+                    </p>
+                    <div className="relative mt-1.5 h-[2px] overflow-hidden rounded-full bg-white/15">
+                      <motion.span
+                        className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-accent to-accent-2"
+                        animate={{ width: `${((active + 1) / photos.length) * 100}%` }}
+                        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+                      />
+                    </div>
+                  </div>
+                  <button
+                    aria-label="Foto berikutnya"
+                    onClick={() => go(1)}
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-accent-2 transition hover:bg-accent hover:text-ink"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M6 3l5 5-5 5" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              {/* Muat foto tetangga agar perpindahan mulus */}
+              <div className="pointer-events-none absolute h-0 w-0 overflow-hidden opacity-0" aria-hidden>
+                {[1, -1].map((o) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={o} src={photos[(active + o + photos.length) % photos.length].src} alt="" />
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Section>
+
+      {/* Pita foto bergulir: semua foto galeri, dua baris berlawanan arah. Klik foto untuk membukanya di penampil. */}
+      <Section wide eyebrow="Kilas Momen" title="Semua Foto Kami">
+        <PhotoReel onOpen={setActive} />
+      </Section>
+    </>
   );
 }
 
@@ -1171,7 +1412,7 @@ function Footer() {
           {wedding.groom.name} &amp; {wedding.bride.name}
         </motion.p>
         <p className="mt-10 text-xs text-snow/40">
-          Musik latar: Gending Kebo Giro (gamelan Jawa).
+          Musik latar: Smaragita — Adif Marhaendra feat. Linda Adista.
         </p>
       </Reveal>
     </footer>

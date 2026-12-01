@@ -45,7 +45,7 @@ export default async function Cetak() {
           <PrintButton />
         </div>
         <p>
-          <b>Unduh PDF</b> berisi file A5 siap cetak tanpa header/footer. Untuk cetak lewat browser: atur kertas ke <b>A5</b>, margin <b>None</b>, matikan <b>Headers and footers</b>, aktifkan <b>Background graphics</b>. Data diubah di <code>lib/data.ts</code>.
+          <b>Unduh PDF</b> berisi file A5 siap cetak tanpa header/footer. Untuk cetak lewat browser: atur kertas ke <b>A5</b>, margin <b>None</b>, matikan <b>Headers and footers</b>, aktifkan <b>Background graphics</b>. Sampul punya kotak krem kosong di bawah “Kepada Yth.” (68 × 36 mm) untuk menempel label nama tamu, mis. label 32 × 64 mm. Data diubah di <code>lib/data.ts</code>.
         </p>
       </div>
 
@@ -68,6 +68,12 @@ export default async function Cetak() {
             {d} <span>·</span> {m} <span>·</span> {y}
           </p>
           <p className="label small">{ev.place}, Cilacap</p>
+          {/* Kotak kosong untuk menempel label nama tamu (ukuran diatur lewat --label-w / --label-h di CSS) */}
+          <div className="tag">
+            <p className="label small">Kepada Yth.</p>
+            <div className="slot" />
+            <p className="tag-note">di Tempat</p>
+          </div>
         </div>
       </section>
 
@@ -124,7 +130,8 @@ export default async function Cetak() {
           <PrintDivider />
 
           <div className="events">
-            {wedding.events.map((e) => (
+            {/* Hanya acara pada tanggal pernikahan; Ngunduh Mantu (tanggal & tempat berbeda) belum dimuat di cetakan A5. */}
+            {wedding.events.filter((e) => !e.date).map((e) => (
               <div key={e.title}>
                 <h3>{e.title}</h3>
                 <p>{e.time}</p>
@@ -143,9 +150,11 @@ export default async function Cetak() {
             <div>
               <p className="label small">Petunjuk Arah</p>
               <p>Pindai kode QR dengan kamera ponsel untuk membuka Google Maps dan petunjuk arah menuju lokasi acara.</p>
-              <p className="coord">
-                {ev.lat.toFixed(5)}°, {ev.lng.toFixed(5)}°
-              </p>
+              {ev.lat != null && ev.lng != null && (
+                <p className="coord">
+                  {ev.lat.toFixed(5)}°, {ev.lng.toFixed(5)}°
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -199,17 +208,24 @@ const css = `
 .lead.light{color:#d9c9a4;font-style:italic}
 
 /* sampul */
-.cover{background:var(--night);color:var(--snow);--gold:#d4a24c}
-.bleed{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 12%}
-.shade{position:absolute;inset:0;background:linear-gradient(180deg,#120e09aa 0%,#120e0900 22%,#120e0900 42%,#120e09e6 78%,#120e09 100%)}
+.cover{background:var(--night);color:var(--snow);--gold:#d4a24c;--label-w:68mm;--label-h:36mm}
+/* Foto digeser ke atas agar separuh bawah sampul lapang untuk nama, tanggal, dan kotak label */
+.bleed{position:absolute;left:0;top:-12mm;width:100%;height:auto;display:block}
+.shade{position:absolute;inset:0;background:linear-gradient(180deg,#120e09aa 0%,#120e0900 22%,#120e0900 36%,#120e09b0 47%,#120e09ee 56%,#120e09 64%,#120e09 100%)}
 .cover-top{position:absolute;top:15mm;left:0;right:0;text-align:center;z-index:3}
 .cover-top .label{color:var(--snow)}
-.cover-bottom{position:absolute;left:0;right:0;bottom:15mm;text-align:center;z-index:3;display:flex;flex-direction:column;align-items:center;gap:3.5mm}
-.names{font-family:var(--font-script),cursive;font-weight:400;font-size:50pt;line-height:.95;color:var(--snow);display:flex;flex-direction:column;align-items:center}
-.names i{font-family:var(--font-display),serif;font-style:normal;font-size:14pt;color:var(--gold-l);margin:.5mm 0}
+.cover-bottom{position:absolute;left:0;right:0;bottom:14mm;text-align:center;z-index:3;display:flex;flex-direction:column;align-items:center;gap:3mm}
+.names{font-family:var(--font-script),cursive;font-weight:400;font-size:42pt;line-height:1.05;color:var(--snow);display:flex;flex-direction:row;align-items:baseline;gap:3.5mm}
+.names i{font-family:var(--font-display),serif;font-style:normal;font-size:15pt;color:var(--gold-l)}
 .rule{width:18mm;height:.3mm;background:var(--gold-l)}
 .stamp{font-family:var(--font-display),serif;font-size:13pt;letter-spacing:.3em;color:var(--snow)}
 .stamp span{color:var(--gold-l)}
+
+/* tempat label nama tamu: kotak krem polos (label 32×64 mm muat dengan sisa tepi), diberi bingkai emas tipis */
+.tag{display:flex;flex-direction:column;align-items:center;gap:2mm;margin-top:2.5mm}
+.tag .label{color:var(--gold-l)}
+.slot{width:var(--label-w);height:var(--label-h);background:var(--paper);border:.3mm solid var(--gold-l);outline:.2mm solid var(--gold-l);outline-offset:.8mm;border-radius:.8mm}
+.tag-note{font-size:8.5pt;font-style:italic;color:#d9c9a4;line-height:1;margin-top:.8mm}
 
 /* mempelai: dua bingkai oval berdampingan seperti di versi digital */
 .couple{display:grid;grid-template-columns:1fr auto 1fr;column-gap:1mm;align-items:start;width:100%}
