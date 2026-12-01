@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, MotionConfig, motion, useScroll, useSpring, useTransform } from "framer-motion";
@@ -375,7 +375,7 @@ function IntroLoader() {
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 0.6, duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
     >
-      <div className="relative h-[52px] w-[52px] shrink-0">
+      <div className="relative h-11 w-11 shrink-0">
         <motion.div
           className="absolute -inset-2 rounded-full bg-[radial-gradient(circle,rgba(230,25,35,0.5),transparent_68%)]"
           animate={{ opacity: [0.4, 0.9, 0.4], scale: [0.92, 1.08, 0.92] }}
@@ -907,7 +907,6 @@ const GALLERY_FILES = [
   "wid07415",
   "wid07400",
   "wid07394",
-  "wid07391",
   "wid07387",
   "wid07382",
   "wid07373",
@@ -928,40 +927,83 @@ const photos = GALLERY_FILES.map((name) => ({ src: `/photos/gallery/${name}.jpg`
 const PREVIEW = 12;
 
 /**
- * Pita foto bergulir tanpa henti. Foto dibagi dua baris (genap/ganjil) yang bergerak berlawanan arah,
- * sehingga semua foto tampil satu kali per putaran. Tiap baris digandakan agar putarannya mulus (lihat .marquee-track di globals.css).
+ * Video "Kilas Momen": semua foto galeri dalam satu video vertikal 9:16 (public/video/kilas-momen.mp4, tanpa suara karena situs sudah memutar musik).
+ * Berputar otomatis (senyap, berulang) saat terlihat dan berhenti saat di luar layar; ketuk untuk jeda/putar.
+ * Pengguna yang meminta gerak dikurangi tidak diputar otomatis, melainkan menekan tombol putar.
  */
-function PhotoReel({ onOpen }: { onOpen: (index: number) => void }) {
-  const rows = [0, 1].map((parity) => photos.map((p, index) => ({ ...p, index })).filter((p) => p.index % 2 === parity));
+function KilasVideo() {
+  const ref = useRef<HTMLVideoElement>(null);
+  const userPaused = useRef(false);
+  const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    const v = ref.current;
+    if (!v || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          if (!userPaused.current) v.play().catch(() => {});
+        } else v.pause();
+      },
+      { threshold: 0.35 },
+    );
+    io.observe(v);
+    return () => io.disconnect();
+  }, []);
+
+  const toggle = () => {
+    const v = ref.current;
+    if (!v) return;
+    if (v.paused) {
+      userPaused.current = false;
+      v.play().catch(() => {});
+    } else {
+      userPaused.current = true;
+      v.pause();
+    }
+  };
+
   return (
-    <div className="-mx-4 flex flex-col gap-3 md:-mx-6">
-      {rows.map((row, r) => (
-        <div key={r} className="marquee overflow-hidden [mask-image:linear-gradient(to_right,transparent,#000_8%,#000_92%,transparent)]">
-          <div
-            className={`marquee-track flex w-max ${r ? "reverse" : ""}`}
-            // ±5 detik per foto: pelan dan nyaman dilihat.
-            style={{ "--marquee-duration": `${row.length * 5}s` } as CSSProperties}
+    <Reveal from="zoom">
+      <div className="relative mx-auto aspect-[9/16] w-full max-w-[360px] overflow-hidden rounded-3xl bg-ink-2 shadow-[0_25px_60px_-20px_rgba(70,40,10,0.55)] ring-1 ring-accent/40 outline outline-1 outline-offset-[6px] outline-accent/30 md:max-w-[420px]">
+        <video
+          ref={ref}
+          src="/video/kilas-momen.mp4"
+          poster="/video/kilas-momen-poster.jpg"
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          className="h-full w-full object-cover"
+          aria-label="Video kilas momen Imam dan Widia"
+        />
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label={playing ? "Jeda video" : "Putar video"}
+          className="group absolute inset-0 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <span
+            className={`flex h-16 w-16 items-center justify-center rounded-full bg-black/45 text-accent-2 backdrop-blur transition duration-300 group-hover:bg-accent group-hover:text-ink ${
+              playing ? "scale-75 opacity-0 group-hover:scale-100 group-hover:opacity-100" : "opacity-100"
+            }`}
           >
-            {[0, 1].map((copy) =>
-              row.map((p) => (
-                <button
-                  key={`${copy}-${p.src}`}
-                  type="button"
-                  onClick={() => onOpen(p.index)}
-                  // Salinan kedua hanya untuk menyambung putaran; disembunyikan dari pembaca layar dan urutan Tab.
-                  aria-hidden={copy === 1}
-                  tabIndex={copy === 1 ? -1 : 0}
-                  aria-label={`Buka foto ${p.index + 1}`}
-                  className="relative mr-3 aspect-[2/3] w-36 shrink-0 overflow-hidden rounded-xl bg-ink-2 ring-1 ring-accent/30 transition-shadow hover:ring-2 hover:ring-accent md:w-44"
-                >
-                  <Image src={p.src} alt="" fill loading="eager" sizes="(min-width: 768px) 176px, 144px" className="object-cover" />
-                </button>
-              )),
+            {playing ? (
+              <svg width="22" height="22" viewBox="0 0 22 22" fill="currentColor" aria-hidden>
+                <rect x="5" y="4" width="4" height="14" rx="1" />
+                <rect x="13" y="4" width="4" height="14" rx="1" />
+              </svg>
+            ) : (
+              <svg width="22" height="22" viewBox="0 0 22 22" fill="currentColor" aria-hidden>
+                <path d="M7 4.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z" />
+              </svg>
             )}
-          </div>
-        </div>
-      ))}
-    </div>
+          </span>
+        </button>
+      </div>
+    </Reveal>
   );
 }
 
@@ -1158,9 +1200,9 @@ function Gallery() {
         </AnimatePresence>
       </Section>
 
-      {/* Pita foto bergulir: semua foto galeri, dua baris berlawanan arah. Klik foto untuk membukanya di penampil. */}
-      <Section wide eyebrow="Kilas Momen" title="Semua Foto Kami">
-        <PhotoReel onOpen={setActive} />
+      {/* Satu video berisi semua foto galeri */}
+      <Section eyebrow="Dalam Satu Video" title="Semua Foto Kami">
+        <KilasVideo />
       </Section>
     </>
   );

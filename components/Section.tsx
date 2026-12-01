@@ -99,7 +99,6 @@ export function Section({
   children,
   light = false,
   tight = false,
-  wide = false,
 }: {
   id?: string;
   eyebrow?: string;
@@ -108,8 +107,6 @@ export function Section({
   light?: boolean;
   /** Jarak atas-bawah dan judul lebih rapat di layar kecil (agar muat satu layar HP). */
   tight?: boolean;
-  /** Isi tidak dibatasi lebar kolom (untuk konten selebar layar, mis. pita foto). */
-  wide?: boolean;
 }) {
   const ref = useRef<HTMLElement>(null);
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start end", "end start"] });
@@ -135,7 +132,7 @@ export function Section({
         className="pointer-events-none absolute -right-24 bottom-10 h-[26rem] w-[26rem] rounded-full bg-[radial-gradient(circle,color-mix(in_srgb,var(--color-accent-2)_18%,transparent),transparent_70%)] will-change-transform"
         aria-hidden
       />
-      <div className={`relative mx-auto text-center ${wide ? "" : "max-w-3xl"}`}>
+      <div className="relative mx-auto max-w-3xl text-center">
         {(eyebrow || title) && (
           <div className={tight ? "mb-3 md:mb-12" : "mb-12"}>
             {eyebrow && (
